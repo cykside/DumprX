@@ -113,13 +113,30 @@ jobs:
           fi
           printf '%s' "${DUMPRX_GITHUB_TOKEN}" > .github_token
 
-          org="${DUMPRX_GITHUB_ORG_INPUT:-${DUMPRX_GITHUB_ORG_SECRET}}"
-          if [[ -n "${org}" ]]; then
-            printf '%s' "${org}" > .github_orgname
-            echo "Dump repo will be created under: ${org}"
-          else
-            echo "No org specified; the PAT owner will be used."
+          # Preflight: verify the PAT and resolve the account that will own
+          # the dump repo, so we fail fast instead of after a 5 GB download.
+          login=$(curl -sf -H "Authorization: token ${DUMPRX_GITHUB_TOKEN}" https://api.github.com/user | jq -r '.login // empty') || true
+          if [[ -z "${login}" ]]; then
+            echo "::error::DUMPRX_GITHUB_TOKEN is invalid or expired (could not resolve the token owner)."
+            exit 1
           fi
+          scopes=$(curl -sI -H "Authorization: token ${DUMPRX_GITHUB_TOKEN}" https://api.github.com/user | tr -d '\r' | sed -n 's/^x-oauth-scopes: //p' || true)
+          echo "Token owner: ${login}${scopes:+ (scopes: ${scopes})}"
+          if [[ -n "${scopes}" && "${scopes}" != *repo* ]]; then
+            echo "::error::DUMPRX_GITHUB_TOKEN is missing the 'repo' scope (classic PAT required)."
+            exit 1
+          fi
+
+          org="${DUMPRX_GITHUB_ORG_INPUT:-${DUMPRX_GITHUB_ORG_SECRET}}"
+          if [[ -z "${org}" ]]; then
+            org="${login}"   # fall back to the PAT owner's account
+            echo "No org specified; using the PAT owner: ${org}"
+          else
+            echo "Dump repo will be created under: ${org}"
+          fi
+          printf '%s' "${org}" > .github_orgname
+          git config --global user.name "${login}"
+          git config --global user.email "${login}@users.noreply.github.com"
 
           if [[ "${TELEGRAM_NOTIFY}" == "true" ]]; then
             if [[ -z "${DUMPRX_TG_TOKEN}" ]]; then
