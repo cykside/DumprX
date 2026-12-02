@@ -93,7 +93,8 @@ Set these under **Settings → Secrets and variables → Actions** of this repos
 1. Merge this workflow to the default branch (so the **Run workflow** button appears).
 2. Go to **Actions → Firmware Dump → Run workflow**.
 3. Fill in the inputs:
-   - `firmware_url` — direct download link or a supported filehoster link (`mega.nz`, `mediafire`, `gdrive`, `onedrive`, `androidfilehost`).
+   - `firmware_url` — direct download link or a supported filehoster link (`mega.nz`, `mediafire`, `gdrive`, `onedrive`, `androidfilehost`). Prefilled with the stok ROM **Redmi Note 10 Pro (surya) — MIUI 14.0.2.0.SJGMIXM (Android 12)**:
+     `https://bigota.d.miui.com/V14.0.2.0.SJGMIXM/surya_global_images_V14.0.2.0.SJGMIXM_20230612.0000.00_12.0_global_5c97f3fb79.tgz`
    - `github_org` — (optional) target org/user for the dump repo.
    - `use_lfs` — (default: `true`) tracks **all dump files > 50 MB with Git LFS** instead of committing them as raw blobs. Files are split only when they exceed GitHub's ~2 GB per-file LFS limit.
    - `telegram_notify` — (default: `false`) send a Telegram message when the upload finishes.

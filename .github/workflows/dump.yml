@@ -3,7 +3,8 @@ name: Firmware Dump
 # Manual dump workflow for DumprX.
 # Takes a firmware URL (direct link or supported filehoster), dumps it,
 # creates/pushes the dump to a GitHub repository and pushes large ROM
-# files through Git LFS.
+# files through Git LFS. The default firmware_url is the Xiaomi Redmi
+# Note 10 Pro (surya) MIUI 14.0.2.0 stock recovery ROM.
 #
 # Required secrets (Settings -> Secrets and variables -> Actions):
 #   DUMPRX_GITHUB_TOKEN  Personal Access Token (classic, scope: repo) or
@@ -29,9 +30,10 @@ on:
   workflow_dispatch:
     inputs:
       firmware_url:
-        description: "Firmware URL (direct link / mega.nz / mediafire / gdrive / onedrive / androidfilehost)"
+        description: "Firmware URL (direct link / mega.nz / mediafire / gdrive / onedrive / androidfilehost). Default: stok ROM Redmi Note 10 Pro (surya)"
         required: true
         type: string
+        default: "https://bigota.d.miui.com/V14.0.2.0.SJGMIXM/surya_global_images_V14.0.2.0.SJGMIXM_20230612.0000.00_12.0_global_5c97f3fb79.tgz"
       github_org:
         description: "GitHub org/user to own the dump repo (empty = DUMPRX_GITHUB_ORG secret or PAT owner)"
         required: false
@@ -77,6 +79,7 @@ jobs:
             /usr/local/share/chromium \
             /usr/share/swift \
             "${AGENT_TOOLSDIRECTORY:-/opt/hostedtoolcache}" || true
+          sudo docker system prune -af >/dev/null 2>&1 || true   # big ROM dumps need every GB
           df -h /
 
       - name: Install dependencies
