@@ -74,6 +74,40 @@ Help Context:
   - If only Token is given but Organization is not, your Git Username will be used.
 - Copy your Telegram Token in a file named .tg_token and Telegram Chat/Channel ID in another file named .tg_chat file if you want to publish the uploading info in Telegram.
 
+## GitHub Actions Workflow (Automated Dump)
+
+This repository ships a manual workflow at [`.github/workflows/dump.yml`](.github/workflows/dump.yml) that runs the whole DumprX pipeline on a GitHub-hosted runner and pushes the dump to a brand-new GitHub repository — large ROM files included — using **Git LFS**.
+
+### Required secrets
+
+Set these under **Settings → Secrets and variables → Actions** of this repository (note: the built-in `GITHUB_TOKEN` cannot create the dump repository, so a Personal Access Token is required):
+
+| Secret | Required | Description |
+| --- | --- | --- |
+| `DUMPRX_GITHUB_TOKEN` | ✅ | Classic PAT with the `repo` scope (or a fine-grained PAT with Administration + Contents: read/write). Used to create & push the dump repo. |
+| `DUMPRX_GITHUB_ORG` | ➖ | GitHub organization/user that will own the dump repo. Falls back to the PAT owner if unset; can also be overridden per-run with the `github_org` input. |
+| `DUMPRX_TG_TOKEN` / `DUMPRX_TG_CHAT` | ➖ | Telegram bot token / chat ID, only when `telegram_notify` is enabled. |
+
+### How to run
+
+1. Merge this workflow to the default branch (so the **Run workflow** button appears).
+2. Go to **Actions → Firmware Dump → Run workflow**.
+3. Fill in the inputs:
+   - `firmware_url` — direct download link or a supported filehoster link (`mega.nz`, `mediafire`, `gdrive`, `onedrive`, `androidfilehost`). Prefilled with the stok ROM **Redmi Note 10 Pro (surya) — MIUI 14.0.2.0.SJGMIXM (Android 12)**:
+     `https://bigota.d.miui.com/V14.0.2.0.SJGMIXM/surya_global_images_V14.0.2.0.SJGMIXM_20230612.0000.00_12.0_global_5c97f3fb79.tgz`
+   - `github_org` — (optional) target org/user for the dump repo.
+   - `use_lfs` — (default: `true`) tracks **all dump files > 50 MB with Git LFS** instead of committing them as raw blobs. Files are split only when they exceed GitHub's ~2 GB per-file LFS limit.
+   - `telegram_notify` — (default: `false`) send a Telegram message when the upload finishes.
+4. Run it. The runner dumps the firmware, creates `<brand>/<codename>` as a new repository, and pushes everything — LFS objects included.
+
+### Notes & caveats
+
+- **LFS quota**: GitHub's free tier includes only 1 GB LFS storage + 1 GB/month bandwidth. ROM dumps are usually several GB, so you need a paid LFS data pack (or self-hosted LFS) on the account/org that owns the dump repository.
+- **Disk & time limits**: GitHub-hosted runners have limited disk space (the workflow frees preinstalled toolchains to maximize it) and a 360-minute cap per job. Very large firmware may not fit — use a self-hosted runner for those.
+- `DUMPRX_USE_LFS=true` can also be set when running `dumper.sh` locally. Tune the thresholds with `DUMPRX_LFS_ABOVE` (default `50M`) and the split limit with `DUMPRX_SPLIT_MIN`/`DUMPRX_SPLIT_PART` (defaults `1900M`/`1800M`).
+- With `DUMPRX_USE_LFS` unset, the dumper keeps its legacy behavior (split files above 62 MB into 47 MB parts, LFS only as a fallback for files above 100 MB).
+
+
 ## Main Scripture Credit
 
 As mentioned above, this toolkit is entirely focused on improving the Original Firmware Dumper available:  [Dumpyara](https://github.com/AndroidDumps/) [Phoenix Firmware Dumper](https://github.com/DroidDumps)

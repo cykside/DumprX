@@ -1,0 +1,199 @@
+name: Firmware Dump
+
+# Manual dump workflow for DumprX.
+# Takes a firmware URL (direct link or supported filehoster), dumps it,
+# creates/pushes the dump to a GitHub repository and pushes large ROM
+# files through Git LFS. The default firmware_url is the Xiaomi Redmi
+# Note 10 Pro (surya) MIUI 14.0.2.0 stock recovery ROM.
+#
+# Required secrets (Settings -> Secrets and variables -> Actions):
+#   DUMPRX_GITHUB_TOKEN  Personal Access Token (classic, scope: repo) or
+#                        fine-grained PAT with Administration + Contents write.
+#                        The built-in GITHUB_TOKEN is NOT enough because DumprX
+#                        creates a brand-new repository via the REST API.
+# Optional secrets:
+#   DUMPRX_GITHUB_ORG    GitHub org/user that will own the dump repo.
+#                        Falls back to the PAT owner if not set (or set
+#                        the 'github_org' input instead).
+#   DUMPRX_TG_TOKEN      Telegram bot token (only used when telegram_notify=true)
+#   DUMPRX_TG_CHAT       Telegram chat/channel ID (defaults to @DumprXDumps)
+#
+# Notes:
+#   - Git LFS needs storage/bandwidth quota on the target account/org.
+#     Big ROM dumps can easily exceed the 1 GB free LFS quota; buy a data
+#     pack or use a self-hosted LFS server if needed.
+#   - GitHub-hosted runners give you ~360 minutes and limited disk space;
+#     the "Free disk space" step removes preinstalled toolchains we do not
+#     need. Do not remove that step for large firmware.
+
+on:
+  workflow_dispatch:
+    inputs:
+      firmware_url:
+        description: "Firmware URL (direct link / mega.nz / mediafire / gdrive / onedrive / androidfilehost). Default: stok ROM Redmi Note 10 Pro (surya)"
+        required: true
+        type: string
+        default: "https://bigota.d.miui.com/V14.0.2.0.SJGMIXM/surya_global_images_V14.0.2.0.SJGMIXM_20230612.0000.00_12.0_global_5c97f3fb79.tgz"
+      github_org:
+        description: "GitHub org/user to own the dump repo (empty = DUMPRX_GITHUB_ORG secret or PAT owner)"
+        required: false
+        type: string
+        default: ""
+      use_lfs:
+        description: "Use Git LFS for dump files > 50 MB (split only above the ~2 GB LFS per-file limit)"
+        required: false
+        type: boolean
+        default: true
+      telegram_notify:
+        description: "Send Telegram notification when the upload finishes (needs DUMPRX_TG_TOKEN)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-dump
+  cancel-in-progress: false
+
+jobs:
+  dump:
+    name: Dump Firmware
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout DumprX
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          set -euxo pipefail
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /usr/local/share/powershell \
+            /usr/local/share/chromium \
+            /usr/share/swift \
+            "${AGENT_TOOLSDIRECTORY:-/opt/hostedtoolcache}" || true
+          sudo docker system prune -af >/dev/null 2>&1 || true   # big ROM dumps need every GB
+          df -h /
+
+      - name: Install dependencies
+        run: |
+          set -euxo pipefail
+          sudo bash setup.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"   # uv / uvx installed by setup.sh
+
+      - name: Install & configure Git LFS
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y git-lfs
+          git lfs install
+          git lfs version
+
+      - name: Prepare credentials
+        shell: bash
+        env:
+          DUMPRX_GITHUB_TOKEN: ${{ secrets.DUMPRX_GITHUB_TOKEN }}
+          DUMPRX_GITHUB_ORG_INPUT: ${{ inputs.github_org }}
+          DUMPRX_GITHUB_ORG_SECRET: ${{ secrets.DUMPRX_GITHUB_ORG }}
+          DUMPRX_TG_TOKEN: ${{ secrets.DUMPRX_TG_TOKEN }}
+          DUMPRX_TG_CHAT: ${{ secrets.DUMPRX_TG_CHAT }}
+          TELEGRAM_NOTIFY: ${{ inputs.telegram_notify }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${DUMPRX_GITHUB_TOKEN}" ]]; then
+            echo "::error::Secret DUMPRX_GITHUB_TOKEN is not set. Create a classic PAT with the 'repo' scope and add it under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          printf '%s' "${DUMPRX_GITHUB_TOKEN}" > .github_token
+
+          # Preflight: verify the PAT and resolve the account that will own
+          # the dump repo, so we fail fast instead of after a 5 GB download.
+          login=$(curl -sf -H "Authorization: token ${DUMPRX_GITHUB_TOKEN}" https://api.github.com/user | jq -r '.login // empty') || true
+          if [[ -z "${login}" ]]; then
+            echo "::error::DUMPRX_GITHUB_TOKEN is invalid or expired (could not resolve the token owner)."
+            exit 1
+          fi
+          scopes=$(curl -sI -H "Authorization: token ${DUMPRX_GITHUB_TOKEN}" https://api.github.com/user | tr -d '\r' | sed -n 's/^x-oauth-scopes: //p' || true)
+          echo "Token owner: ${login}${scopes:+ (scopes: ${scopes})}"
+          if [[ -n "${scopes}" && "${scopes}" != *repo* ]]; then
+            echo "::error::DUMPRX_GITHUB_TOKEN is missing the 'repo' scope (classic PAT required)."
+            exit 1
+          fi
+
+          org="${DUMPRX_GITHUB_ORG_INPUT:-${DUMPRX_GITHUB_ORG_SECRET}}"
+          if [[ -z "${org}" ]]; then
+            org="${login}"   # fall back to the PAT owner's account
+            echo "No org specified; using the PAT owner: ${org}"
+          else
+            echo "Dump repo will be created under: ${org}"
+          fi
+          printf '%s' "${org}" > .github_orgname
+          git config --global user.name "${login}"
+          git config --global user.email "${login}@users.noreply.github.com"
+
+          if [[ "${TELEGRAM_NOTIFY}" == "true" ]]; then
+            if [[ -z "${DUMPRX_TG_TOKEN}" ]]; then
+              echo "::warning::telegram_notify=true but secret DUMPRX_TG_TOKEN is empty; skipping Telegram notification."
+            else
+              printf '%s' "${DUMPRX_TG_TOKEN}" > .tg_token
+              [[ -n "${DUMPRX_TG_CHAT}" ]] && printf '%s' "${DUMPRX_TG_CHAT}" > .tg_chat
+            fi
+          fi
+
+      - name: Run dumper
+        shell: bash
+        env:
+          FIRMWARE_URL: ${{ inputs.firmware_url }}
+          DUMPRX_USE_LFS: ${{ inputs.use_lfs }}
+          PUSH_TO_GITLAB: "false"
+        run: |
+          set -euo pipefail
+          chmod +x dumper.sh
+          # Note: FIRMWARE_URL may contain a signed token; avoid echoing it into logs yourself.
+          ./dumper.sh "${FIRMWARE_URL}"
+
+      - name: Upload dump manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dump-manifest
+          path: |
+            out/all_files.txt
+            out/all_files.sha1
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Clean up credentials
+        if: always()
+        run: rm -f .github_token .github_orgname .tg_token .tg_chat
+
+      - name: Dump succeeded
+        if: success()
+        run: |
+          {
+            echo "## Firmware dump selesai ✅"
+            echo ""
+            echo "- Dump repo baru dibuat & di-push oleh job ini (lihat log untuk nama repo + branch)."
+            echo "- File besar dikirim lewat **Git LFS** (butuh kuota LFS di akun/org target)."
+            echo "- Manifest file tersedia di artifact \`dump-manifest\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dump failed
+        if: failure()
+        run: |
+          {
+            echo "## Firmware dump gagal ❌"
+            echo ""
+            echo "Cek step log di atas. Penyebab umum:"
+            echo "1. \`DUMPRX_GITHUB_TOKEN\` belum di-set / kedaluwarsa / scope kurang (butuh \`repo\`)."
+            echo "2. Disk space runner habis — firmware/ekstrak terlalu besar untuk runner GitHub."
+            echo "3. URL firmware tidak bisa diakses / butuh login di filehoster."
+            echo "4. Kuota Git LFS habis (push akan gagal di atas batas LFS storage/bandwidth)."
+          } >> "$GITHUB_STEP_SUMMARY"
