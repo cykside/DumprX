@@ -1291,7 +1291,12 @@ commit_and_push(){
 
 	git lfs install
 	git config lfs.locksverify false
-	[ -e ".gitattributes" ] || find . -type f -not -path ".git/*" -size +100M -exec git lfs track {} \;
+	# Track large files with Git LFS instead of committing them as raw blobs.
+	# DUMPRX_USE_LFS=true  -> track files bigger than DUMPRX_LFS_ABOVE (default: 50M)
+	# otherwise            -> legacy fallback, only files bigger than 100M
+	local track_size="${DUMPRX_LFS_ABOVE:-100M}"
+	[[ "${DUMPRX_USE_LFS}" == "true" ]] && track_size="${DUMPRX_LFS_ABOVE:-50M}"
+	[ -e ".gitattributes" ] || find . -type f -not -path ".git/*" -size "+${track_size}" -exec git lfs track {} \;
 	[ -e ".gitattributes" ] && {
 		echo "[INFO] Setting up Git LFS..."
 		git add ".gitattributes"
@@ -1357,7 +1362,13 @@ if [[ -s "${PROJECT_DIR}"/.github_token ]]; then
 	curl -sf "https://raw.githubusercontent.com/${GIT_ORG}/${repo}/${branch}/all_files.txt" 2>/dev/null && { printf "Firmware already dumped!\nGo to https://github.com/%s/%s/tree/%s\n" "${GIT_ORG}" "${repo}" "${branch}" && exit 1; }
 	# Remove The Journal File Inside System/Vendor
 	find . -mindepth 2 -type d -name "\[SYS\]" -exec rm -rf {} \; 2>/dev/null
-	split_files 62M 47M
+	if [[ "${DUMPRX_USE_LFS}" == "true" ]]; then
+		# Let Git LFS carry the big ROM images; only split files that exceed
+		# GitHub's per-file LFS limit (~2 GB) into parts
+		split_files "${DUMPRX_SPLIT_MIN:-1900M}" "${DUMPRX_SPLIT_PART:-1800M}"
+	else
+		split_files 62M 47M
+	fi
 	printf "\nFinal Repository Should Look Like...\n" && ls -lAog
 	printf "\n\nStarting Git Init...\n"
 	git init		# Insure Your Github Authorization Before Running This Script
@@ -1378,7 +1389,7 @@ if [[ -s "${PROJECT_DIR}"/.github_token ]]; then
 			method="SSH"
 			;;
 		*)
-			git_prefix="https://${GITHUB_TOKEN}@github.com/"
+			git_prefix="https://x-access-token:${GITHUB_TOKEN}@github.com/"
 			method="HTTPS"
 			;;
 	esac
@@ -1386,7 +1397,6 @@ if [[ -s "${PROJECT_DIR}"/.github_token ]]; then
 	git remote add origin "${git_prefix}${GIT_ORG}/${repo}.git"
 	printf "\nPushing to %s via ${method}...\nBranch:%s\n" "https://github.com/${GIT_ORG}/${repo}.git" "${branch}"
 	sleep 1
-	git remote add origin https://${GITHUB_TOKEN}@github.com/${GIT_ORG}/${repo}.git
 	commit_and_push
 	sleep 1
 	
