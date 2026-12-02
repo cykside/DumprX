@@ -43,11 +43,31 @@ if [[ "$OSTYPE" == "linux-gnu" ]]; then
         sleep 1
         echo -e ${BLUE}">> Updating apt repos..."${NORMAL}
         sleep 1
-	    sudo apt -y update || abort "Setup Failed!"
-	    sleep 1
-	    echo -e ${BLUE}">> Installing Required Packages..."${NORMAL}
-	    sleep 1
-        sudo apt install -y unace unrar zip unzip p7zip-full p7zip-rar sharutils rar uudeview mpack arj cabextract device-tree-compiler liblzma-dev brotli liblz4-tool axel gawk aria2 detox cpio rename liblz4-dev jq git-lfs || abort "Setup Failed!"
+	    sudo apt -y update -o Acquire::Retries=3 || sudo apt -y update || abort "Setup Failed!"
+        # Best effort: enable universe/multiverse for non-free archivers
+        sudo add-apt-repository -y universe multiverse >/dev/null 2>&1 || true
+        sudo add-apt-repository -y multiverse >/dev/null 2>&1 || true
+        sudo apt -y update -o Acquire::Retries=3 || true
+        sleep 1
+        echo -e ${BLUE}">> Installing Required Packages..."${NORMAL}
+        sleep 1
+        # Non-free/optional archivers (unace, rar, p7zip-rar, liblz4-tool) are not
+        # available on every apt index; install them best-effort so one missing
+        # package cannot abort the whole run.
+        sudo apt install -y unace unrar zip unzip p7zip-full p7zip-rar 7zip sharutils rar uudeview mpack arj cabextract device-tree-compiler liblzma-dev brotli liblz4-tool lz4 axel gawk aria2 detox cpio rename liblz4-dev jq git-lfs unar unrar-free || {
+            echo -e ${BLUE}">> Bulk install failed, retrying package by package..."${NORMAL}
+            for pkg in 7zip p7zip-full sharutils uudeview cabextract device-tree-compiler liblzma-dev brotli lz4 axel gawk aria2 detox cpio rename liblz4-dev jq git-lfs unar unrar-free zip unzip unace unrar p7zip-rar rar mpack arj liblz4-tool; do
+                sudo apt install -y "$pkg" >/dev/null 2>&1 || echo -e ${PURPLE}">> [WARN] Could not install: $pkg (continuing)"${NORMAL}
+            done
+        }
+        # Verify the tools the dumper actually relies on
+        missing_tools=0
+        for cmd in git git-lfs tar xz lz4 aria2c detox gawk jq rename unzip zip curl; do
+            command -v "$cmd" >/dev/null 2>&1 || { echo -e ${RED}">> Missing required tool: $cmd"${NORMAL}; missing_tools=1; }
+        done
+        command -v 7zz >/dev/null 2>&1 || command -v 7z >/dev/null 2>&1 || { echo -e ${RED}">> Missing required tool: 7zz/7z (p7zip-full or 7zip)"${NORMAL}; missing_tools=1; }
+        [[ "$missing_tools" = 1 ]] && abort "Setup Failed!"
+        echo -e ${GREEN}">> Package check passed."${NORMAL}
 
     elif command -v dnf > /dev/null 2>&1; then
 
